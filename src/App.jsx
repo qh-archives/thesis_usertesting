@@ -1,18 +1,21 @@
 import React, { useRef, useEffect, useState, useCallback, Suspense } from 'react'
 import { Canvas } from '@react-three/fiber'
 import SpaceParticles from './components/SpaceParticles'
-import FloatingAscii from './components/FloatingAscii'
+import TunnelIntro from './components/TunnelIntro'
 import { HandTracker } from './hooks/useHandTracking'
 
-// Hand landmark connections for drawing skeleton
 const HAND_CONNECTIONS = [
-  [0, 1], [1, 2], [2, 3], [3, 4],       // Thumb
-  [0, 5], [5, 6], [6, 7], [7, 8],       // Index
-  [0, 9], [9, 10], [10, 11], [11, 12],  // Middle
-  [0, 13], [13, 14], [14, 15], [15, 16], // Ring
-  [0, 17], [17, 18], [18, 19], [19, 20], // Pinky
-  [5, 9], [9, 13], [13, 17]              // Palm
+  [0, 1], [1, 2], [2, 3], [3, 4],
+  [0, 5], [5, 6], [6, 7], [7, 8],
+  [0, 9], [9, 10], [10, 11], [11, 12],
+  [0, 13], [13, 14], [14, 15], [15, 16],
+  [0, 17], [17, 18], [18, 19], [19, 20],
+  [5, 9], [9, 13], [13, 17]
 ]
+
+function easeInOutCubic(t) {
+  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2
+}
 
 function App() {
   const videoRef = useRef(null)
@@ -20,16 +23,104 @@ function App() {
   const [handData, setHandData] = useState({ left: null, right: null })
   const [status, setStatus] = useState('loading')
   const [handsVisible, setHandsVisible] = useState(false)
+  const [handPosition, setHandPosition] = useState({ x: 0, y: 0 })
   const handTrackerRef = useRef(null)
 
-  // Draw hand landmarks on canvas
+  const [phase, setPhase] = useState('intro') // 'intro' | 'entering' | 'exiting' | 'main'
+  const [scrollProgress, setScrollProgress] = useState(0)
+  const animationRef = useRef(null)
+
+  // Keep refs so SSE handlers always call the latest versions
+  const handleStartRef = useRef(null)
+  const handleExitRef  = useRef(null)
+
+  const handleStart = useCallback(() => {
+    if (phase !== 'intro') return
+    setPhase('entering')
+
+    const duration = 4000
+    const startTime = performance.now()
+
+    const tick = (now) => {
+      const elapsed = now - startTime
+      const rawT = Math.min(elapsed / duration, 1)
+      const easedT = easeInOutCubic(rawT)
+      setScrollProgress(easedT)
+
+      if (rawT < 1) {
+        animationRef.current = requestAnimationFrame(tick)
+      } else {
+        setPhase('main')
+      }
+    }
+
+    animationRef.current = requestAnimationFrame(tick)
+  }, [phase])
+
+  const handleExit = useCallback(() => {
+    if (phase !== 'main') return
+    setPhase('exiting')
+
+    // Stop hand tracking
+    if (handTrackerRef.current) {
+      handTrackerRef.current.stop()
+      handTrackerRef.current = null
+    }
+
+    const duration = 4000
+    const startTime = performance.now()
+
+    const tick = (now) => {
+      const elapsed = now - startTime
+      const rawT = Math.min(elapsed / duration, 1)
+      // Reverse: go from 1 back to 0
+      const easedT = 1 - easeInOutCubic(rawT)
+      setScrollProgress(easedT)
+
+      if (rawT < 1) {
+        animationRef.current = requestAnimationFrame(tick)
+      } else {
+        setScrollProgress(0)
+        setPhase('intro')
+      }
+    }
+
+    animationRef.current = requestAnimationFrame(tick)
+  }, [phase])
+
+  useEffect(() => {
+    return () => {
+      if (animationRef.current) cancelAnimationFrame(animationRef.current)
+    }
+  }, [])
+
+  useEffect(() => { handleStartRef.current = handleStart }, [handleStart])
+  useEffect(() => { handleExitRef.current  = handleExit  }, [handleExit])
+
+  // SSE connection — receives 'start' from the iPad controller
+  useEffect(() => {
+    let es
+    let dead = false
+
+    const connect = () => {
+      if (dead) return
+      es = new EventSource(`http://${window.location.hostname}:8080/events`)
+      es.onmessage = (e) => {
+        if (e.data === 'start') handleStartRef.current?.()
+        if (e.data === 'exit')  handleExitRef.current?.()
+      }
+      // EventSource auto-reconnects on error — no manual retry needed
+      es.onerror = () => {}
+    }
+
+    connect()
+    return () => { dead = true; es?.close() }
+  }, [])
+
   const drawHandLandmarks = useCallback((landmarks, ctx, width, height, isLeft) => {
     if (!landmarks || !ctx) return
 
-    const color = '#ffffff'
-    
-    // Draw connections
-    ctx.strokeStyle = color
+    ctx.strokeStyle = '#ffffff'
     ctx.lineWidth = 3
     HAND_CONNECTIONS.forEach(([start, end]) => {
       const startPoint = landmarks[start]
@@ -40,32 +131,28 @@ function App() {
       ctx.stroke()
     })
 
-    // Draw landmarks
-    landmarks.forEach((landmark, i) => {
+    landmarks.forEach((landmark) => {
       const x = landmark.x * width
       const y = landmark.y * height
-      
       ctx.beginPath()
       ctx.arc(x, y, 5, 0, 2 * Math.PI)
-      ctx.fillStyle = '#ffffff' // All landmarks white
+      ctx.fillStyle = '#ffffff'
       ctx.fill()
     })
   }, [])
 
   const handleHandResults = useCallback((results) => {
-    // Draw landmarks on canvas
     const canvas = canvasRef.current
-    const video = videoRef.current
-    if (canvas && video) {
+    if (canvas) {
       const ctx = canvas.getContext('2d')
-      canvas.width = video.videoWidth || 640
-      canvas.height = video.videoHeight || 480
+      canvas.width = window.innerWidth
+      canvas.height = window.innerHeight
       ctx.clearRect(0, 0, canvas.width, canvas.height)
-      
+
       if (results.multiHandLandmarks) {
         results.multiHandLandmarks.forEach((landmarks, index) => {
           const handedness = results.multiHandedness[index]
-          const isLeft = handedness.label === 'Right' // Mirrored
+          const isLeft = handedness.label === 'Right'
           drawHandLandmarks(landmarks, ctx, canvas.width, canvas.height, isLeft)
         })
       }
@@ -74,39 +161,61 @@ function App() {
     if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
       setHandsVisible(true)
       const newHandData = { left: null, right: null }
-      
+
       results.multiHandLandmarks.forEach((landmarks, index) => {
         const handedness = results.multiHandedness[index]
-        const isLeft = handedness.label === 'Right' // Mirrored
-        
-        // Key landmarks
+        const isLeft = handedness.label === 'Right'
+
         const wrist = landmarks[0]
         const indexMcp = landmarks[5]
         const pinkyMcp = landmarks[17]
         const indexTip = landmarks[8]
         const thumbTip = landmarks[4]
         const middleMcp = landmarks[9]
-        
-        // Palm center
+
         const palmCenter = {
           x: (wrist.x + indexMcp.x + pinkyMcp.x + middleMcp.x) / 4,
           y: (wrist.y + indexMcp.y + pinkyMcp.y + middleMcp.y) / 4,
           z: (wrist.z + indexMcp.z + pinkyMcp.z + middleMcp.z) / 4
         }
-        
-        // Pinch distance
+
         const pinchDistance = Math.sqrt(
           Math.pow(indexTip.x - thumbTip.x, 2) +
           Math.pow(indexTip.y - thumbTip.y, 2) +
           Math.pow(indexTip.z - thumbTip.z, 2)
         )
-        
-        // Hand rotation angle (based on wrist to middle finger direction)
+
         const handAngle = Math.atan2(
           middleMcp.y - wrist.y,
           middleMcp.x - wrist.x
         )
-        
+
+        const indexDist = Math.sqrt(
+          Math.pow(indexTip.x - palmCenter.x, 2) +
+          Math.pow(indexTip.y - palmCenter.y, 2) +
+          Math.pow(indexTip.z - palmCenter.z, 2)
+        )
+        const middleTip = landmarks[12]
+        const middleDist = Math.sqrt(
+          Math.pow(middleTip.x - palmCenter.x, 2) +
+          Math.pow(middleTip.y - palmCenter.y, 2) +
+          Math.pow(middleTip.z - palmCenter.z, 2)
+        )
+        const ringTip = landmarks[16]
+        const ringDist = Math.sqrt(
+          Math.pow(ringTip.x - palmCenter.x, 2) +
+          Math.pow(ringTip.y - palmCenter.y, 2) +
+          Math.pow(ringTip.z - palmCenter.z, 2)
+        )
+        const pinkyTip = landmarks[20]
+        const pinkyDist = Math.sqrt(
+          Math.pow(pinkyTip.x - palmCenter.x, 2) +
+          Math.pow(pinkyTip.y - palmCenter.y, 2) +
+          Math.pow(pinkyTip.z - palmCenter.z, 2)
+        )
+
+        const isFist = indexDist < 0.12 && middleDist < 0.12 && ringDist < 0.12 && pinkyDist < 0.12
+
         const handInfo = {
           landmarks,
           palmCenter,
@@ -114,18 +223,31 @@ function App() {
           thumbTip,
           pinchDistance,
           isPinching: pinchDistance < 0.08,
+          isFist,
           handAngle,
           wrist,
           middleMcp
         }
-        
+
         if (isLeft) {
           newHandData.left = handInfo
         } else {
           newHandData.right = handInfo
         }
       })
-      
+
+      if (newHandData.right) {
+        setHandPosition({
+          x: newHandData.right.indexTip.x,
+          y: newHandData.right.indexTip.y
+        })
+      } else if (newHandData.left) {
+        setHandPosition({
+          x: newHandData.left.indexTip.x,
+          y: newHandData.left.indexTip.y
+        })
+      }
+
       setHandData(newHandData)
     } else {
       setHandsVisible(false)
@@ -134,6 +256,7 @@ function App() {
   }, [drawHandLandmarks])
 
   useEffect(() => {
+    if (phase !== 'main') return
     let isMounted = true
 
     const initHandTracking = async () => {
@@ -163,115 +286,96 @@ function App() {
         handTrackerRef.current.stop()
       }
     }
-  }, [handleHandResults])
+  }, [phase, handleHandResults])
 
-  const getStatusText = () => {
-    if (status === 'loading') return '○ Loading MediaPipe...'
-    if (status === 'error') return '✕ Camera access denied'
-    if (handsVisible) return '● Hands Detected'
-    return '○ Show your hands'
-  }
-
-  const getStatusClass = () => {
-    if (status === 'error') return 'status error'
-    if (status === 'loading') return 'status loading'
-    if (handsVisible) return 'status connected'
-    return 'status waiting'
-  }
+  const showIntro = phase === 'intro' || phase === 'entering' || phase === 'exiting'
+  const showMain  = phase === 'main'
 
   return (
     <div style={{ width: '100%', height: '100%' }}>
-      {/* Background overlay - under the main background */}
-      <div 
-        style={{
-          position: 'fixed',
-          top: 0,
-          left: 0,
-          width: '100%',
-          height: '100%',
-          backgroundImage: 'url(/background-overlay.png)',
-          backgroundSize: 'cover',
-          backgroundPosition: 'center',
-          backgroundRepeat: 'no-repeat',
-          opacity: 0.3,
-          pointerEvents: 'none',
-          zIndex: -1
-        }}
-      />
-      <Canvas
-        camera={{ position: [0, 0, 12], fov: 60 }}
-        style={{ background: 'transparent', position: 'relative', zIndex: 2 }}
-        gl={{ alpha: true }}
-      >
-        <ambientLight intensity={0.5} />
-        <pointLight position={[10, 10, 10]} intensity={1} />
-        <FloatingAscii />
-        <Suspense fallback={null}>
-          <SpaceParticles handData={handData} />
-        </Suspense>
-      </Canvas>
-      
-      {/* macOS-style window frame */}
-      <div style={{
-        position: 'fixed',
-        bottom: 20,
-        right: 20,
-        width: 220,
-        background: '#e8e8e8',
-        borderRadius: 8,
-        boxShadow: '0 4px 20px rgba(0,0,0,0.3)',
-        zIndex: 100,
-        overflow: 'hidden'
-      }}>
-        {/* Title bar */}
-        <div style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          padding: '6px 10px',
-          background: '#d8d8d8',
-          borderBottom: '1px solid #c0c0c0'
-        }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            {/* Window controls - monochromatic */}
-            <div style={{ display: 'flex', gap: 5 }}>
-              <div style={{ width: 10, height: 10, borderRadius: '50%', background: '#333333' }} />
-              <div style={{ width: 10, height: 10, borderRadius: '50%', background: '#888888' }} />
-              <div style={{ width: 10, height: 10, borderRadius: '50%', background: '#cccccc' }} />
-            </div>
-            <span style={{ fontSize: 11, color: '#333', fontWeight: 500 }}>queenie</span>
-          </div>
-          <span style={{ fontSize: 10, color: '#666', background: '#f0f0f0', padding: '2px 8px', borderRadius: 4 }}>Open with Preview</span>
-        </div>
-        {/* Video container */}
-        <div style={{ position: 'relative', width: 220, height: 220, background: '#000' }}>
+      {/* Intro tunnel */}
+      {showIntro && (
+        <Canvas
+          camera={{ position: [0, 0, 5], fov: 70, near: 0.01, far: 500 }}
+          style={{ background: '#000000', position: 'absolute', inset: 0 }}
+        >
+          <TunnelIntro scrollProgress={scrollProgress} />
+        </Canvas>
+      )}
+
+
+      {/* Main experience */}
+      {showMain && (
+        <>
+          <Canvas
+            camera={{ position: [0, 0, 0.01], fov: 90 }}
+            style={{ background: '#000000' }}
+          >
+            <fog attach="fog" args={['#000000', 20, 80]} />
+            <ambientLight intensity={0.9} />
+            <pointLight position={[0, 0, 0]} intensity={0.6} color="#ffffff" />
+            <Suspense fallback={null}>
+              <SpaceParticles handData={handData} />
+            </Suspense>
+          </Canvas>
+
           <video
             ref={videoRef}
             autoPlay
             playsInline
             muted
-            style={{ 
-              width: '100%', 
-              height: '100%', 
-              objectFit: 'cover',
-              transform: 'scaleX(-1)', 
-              filter: 'grayscale(100%)' 
-            }}
+            style={{ display: 'none' }}
           />
-          <canvas 
+
+          <canvas
             ref={canvasRef}
-            style={{ 
-              position: 'absolute',
+            style={{
+              position: 'fixed',
               top: 0,
               left: 0,
-              width: '100%', 
-              height: '100%', 
-              transform: 'scaleX(-1)', 
+              width: '100vw',
+              height: '100vh',
+              transform: 'scaleX(-1)',
+              zIndex: 100,
               pointerEvents: 'none'
             }}
           />
-        </div>
-      </div>
+
+          {handsVisible && !(handData.right?.isFist || handData.left?.isFist) && (
+            <div style={{
+              position: 'fixed',
+              left: `${(1 - handPosition.x) * 100}%`,
+              top: `${handPosition.y * 100}%`,
+              transform: 'translate(-50%, -50%)',
+              width: (handData.right?.isPinching || handData.left?.isPinching) ? 40 : 30,
+              height: (handData.right?.isPinching || handData.left?.isPinching) ? 40 : 30,
+              borderRadius: '50%',
+              border: '3px solid #ffffff',
+              background: (handData.right?.isPinching || handData.left?.isPinching)
+                ? 'rgba(255, 255, 255, 0.3)'
+                : 'rgba(255, 255, 255, 0.1)',
+              transition: 'all 0.15s ease',
+              zIndex: 101,
+              pointerEvents: 'none',
+              boxShadow: '0 0 20px rgba(255, 255, 255, 0.5)'
+            }}>
+              {(handData.right?.isPinching || handData.left?.isPinching) && (
+                <div style={{
+                  position: 'absolute',
+                  top: '50%',
+                  left: '50%',
+                  transform: 'translate(-50%, -50%)',
+                  width: 8,
+                  height: 8,
+                  borderRadius: '50%',
+                  background: '#ffffff'
+                }} />
+              )}
+            </div>
+          )}
+
+        </>
+      )}
     </div>
   )
 }

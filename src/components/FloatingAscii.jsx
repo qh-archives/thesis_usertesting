@@ -2,79 +2,76 @@ import React, { useRef, useMemo } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { Text } from '@react-three/drei'
 
-const ASCII_CHARS = [
+const CHARS = [
   'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M',
   'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z',
   '0', '1', '2', '3', '4', '5', '6', '7', '8', '9',
   '+', '-', '*', '/', '=', '<', '>', '@', '#', '%', '&',
-  '.', ':', ';', '!', '?', '~', '^'
+  '.', ':', ';', '!', '?', '~', '^', '|', '{', '}', '[', ']',
+  '∞', '◊', '△', '○', '□', '♡', '☆', '◇', '⟐', '⟡'
 ]
 
-const PARTICLE_COUNT = 120
+const COUNT = 700
 
 function FloatingAscii() {
-  const groupRef = useRef()
-  const particlesRef = useRef([])
-  
-  // Initialize particles on a sphere
-  const particles = useMemo(() => {
-    return Array.from({ length: PARTICLE_COUNT }, (_, i) => {
-      // Distribute on sphere surface using fibonacci sphere
-      const phi = Math.acos(1 - 2 * (i + 0.5) / PARTICLE_COUNT)
-      const theta = Math.PI * (1 + Math.sqrt(5)) * i
-      
-      const radius = 12 + Math.random() * 8 // Varying radius for depth
-      
+  const refsArr = useRef([])
+
+  const particles = useMemo(() =>
+    Array.from({ length: COUNT }, () => {
+      const angle = Math.random() * Math.PI * 2
+      const r = 2 + Math.random() * 40
+      const y = (Math.random() - 0.5) * 40
+      const dir = [(Math.random() - 0.5) * 2, (Math.random() - 0.5) * 2, (Math.random() - 0.5) * 2]
+      const mag = Math.sqrt(dir[0] ** 2 + dir[1] ** 2 + dir[2] ** 2) || 1
+      const driftSpeed = 0.3 + Math.random() * 1.2
       return {
-        char: ASCII_CHARS[Math.floor(Math.random() * ASCII_CHARS.length)],
-        phi,
-        theta,
-        radius,
-        speed: 0.02 + Math.random() * 0.03, // Very slow orbit speed
-        orbitOffset: Math.random() * Math.PI * 2,
-        size: 0.3 + Math.random() * 0.5,
-        opacity: 0.3 + Math.random() * 0.4
+        char: CHARS[Math.floor(Math.random() * CHARS.length)],
+        bx: r * Math.cos(angle),
+        by: y,
+        bz: r * Math.sin(angle),
+        dx: (dir[0] / mag) * driftSpeed,
+        dy: (dir[1] / mag) * driftSpeed,
+        dz: (dir[2] / mag) * driftSpeed,
+        size: 0.3 + Math.random() * 2.0,
+        opacity: 0.04 + Math.random() * 0.16,
+        wobbleSpeed: 0.3 + Math.random() * 0.8,
+        seed: Math.random() * 100,
+        range: r
       }
-    })
-  }, [])
+    }), [])
 
   useFrame((state) => {
-    const time = state.clock.getElapsedTime()
-    
-    particlesRef.current.forEach((ref, i) => {
-      if (!ref) return
-      
-      const particle = particles[i]
-      
-      // Slow orbital movement around the sphere
-      const currentTheta = particle.theta + time * particle.speed
-      const currentPhi = particle.phi + Math.sin(time * 0.1 + particle.orbitOffset) * 0.1
-      
-      // Convert spherical to cartesian coordinates
-      const x = particle.radius * Math.sin(currentPhi) * Math.cos(currentTheta)
-      const y = particle.radius * Math.sin(currentPhi) * Math.sin(currentTheta)
-      const z = particle.radius * Math.cos(currentPhi) - 10 // Push back in space
-      
+    const t = state.clock.getElapsedTime()
+    const camQ = state.camera.quaternion
+    for (let i = 0; i < particles.length; i++) {
+      const ref = refsArr.current[i]
+      if (!ref) continue
+      const p = particles[i]
+      const wrap = 45
+      let x = p.bx + p.dx * t + Math.sin(t * p.wobbleSpeed + p.seed) * 0.8
+      let y = p.by + p.dy * t + Math.cos(t * p.wobbleSpeed * 0.6 + p.seed * 1.3) * 0.6
+      let z = p.bz + p.dz * t + Math.sin(t * p.wobbleSpeed * 0.4 + p.seed * 0.8) * 0.7
+      x = ((x % (wrap * 2)) + wrap * 3) % (wrap * 2) - wrap
+      y = ((y % (wrap * 2)) + wrap * 3) % (wrap * 2) - wrap
+      z = ((z % (wrap * 2)) + wrap * 3) % (wrap * 2) - wrap
       ref.position.set(x, y, z)
-      
-      // Face the camera slightly
-      ref.rotation.z = time * 0.05 + particle.orbitOffset
-    })
+      ref.quaternion.copy(camQ)
+    }
   })
 
   return (
-    <group ref={groupRef}>
-      {particles.map((particle, index) => (
+    <group>
+      {particles.map((p, i) => (
         <Text
-          key={index}
-          ref={(el) => (particlesRef.current[index] = el)}
-          fontSize={particle.size}
-          color="#1a1a1a"
+          key={i}
+          ref={el => { refsArr.current[i] = el }}
+          fontSize={p.size}
+          color="#c0c0c0"
           anchorX="center"
           anchorY="middle"
-          fillOpacity={particle.opacity}
+          fillOpacity={p.opacity}
         >
-          {particle.char}
+          {p.char}
         </Text>
       ))}
     </group>

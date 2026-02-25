@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover" />
+  <title>controller</title>
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="controller" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <link rel="manifest" href="/manifest.json" />
+
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    html, body {
+      width: 100%; height: 100%;
+      background: #000;
+      font-family: -apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif;
+      color: #fff;
+      overflow: hidden;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+      padding: env(safe-area-inset-top) env(safe-area-inset-right)
+               env(safe-area-inset-bottom) env(safe-area-inset-left);
+    }
+
+    /* ── screens ── */
+    .screen {
+      position: fixed; inset: 0;
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      transition: opacity 0.6s ease;
+    }
+    .screen.hidden { opacity: 0; pointer-events: none; }
+
+    /* ── install prompt ── */
+    #install-prompt {
+      gap: 32px; padding: 48px 40px;
+      background: #000; z-index: 999;
+    }
+    #install-prompt h1 {
+      font-size: 18px; letter-spacing: 0.15em;
+      font-weight: 600; text-transform: lowercase;
+      color: #fff;
+    }
+    .install-steps { display: flex; flex-direction: column; gap: 24px; width: 100%; max-width: 340px; }
+    .install-step { display: flex; align-items: flex-start; gap: 18px; }
+    .step-num { font-size: 12px; letter-spacing: 0.1em; color: rgba(255,255,255,0.4); padding-top: 3px; flex-shrink: 0; font-weight: 500; }
+    .step-text { font-size: 16px; letter-spacing: 0.02em; color: rgba(255,255,255,0.75); line-height: 1.6; font-weight: 400; }
+    .step-text strong { color: #fff; font-weight: 700; }
+    #install-skip {
+      font-size: 13px; letter-spacing: 0.1em; color: rgba(255,255,255,0.3);
+      text-transform: lowercase; background: none; border: none; cursor: pointer;
+      font-family: inherit; padding: 8px; font-weight: 400;
+    }
+
+    /* ── start screen ── */
+    #start-screen { gap: 48px; }
+
+    #status {
+      font-size: 14px; letter-spacing: 0.12em;
+      text-transform: lowercase; opacity: 0.5;
+      font-weight: 500;
+      transition: opacity 0.4s, color 0.4s;
+    }
+    #status.connected    { color: #fff;    opacity: 0.7; }
+    #status.disconnected { color: #ff5555; opacity: 0.85; }
+    #status.sent         { color: #fff;    opacity: 1;   }
+
+    #btn {
+      position: relative;
+      width: min(72vw, 72vh); height: min(72vw, 72vh);
+      border-radius: 50%;
+      border: 1px solid rgba(255,255,255,0.3);
+      background: none; color: #fff;
+      font-family: -apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif;
+      font-size: clamp(22px, 5vw, 36px);
+      font-weight: 300;
+      letter-spacing: 0.3em;
+      text-transform: uppercase;
+      cursor: pointer;
+      transition: border-color 0.25s, background 0.25s, transform 0.12s, box-shadow 0.25s;
+      outline: none;
+      box-shadow: 0 0 60px rgba(255,255,255,0.04), inset 0 0 60px rgba(255,255,255,0.02);
+    }
+    #btn:active, #btn.pressed {
+      border-color: rgba(255,255,255,0.95);
+      background: rgba(255,255,255,0.06);
+      transform: scale(0.96);
+      box-shadow: 0 0 100px rgba(255,255,255,0.12), inset 0 0 60px rgba(255,255,255,0.04);
+    }
+    #btn::before {
+      content: ''; position: absolute;
+      inset: 12px; border-radius: 50%;
+      border: 1px solid rgba(255,255,255,0.06);
+      pointer-events: none;
+    }
+    #btn::after {
+      content: ''; position: absolute; inset: -1px; border-radius: 50%;
+      border: 1px solid rgba(255,255,255,0);
+      transition: inset 0.6s ease, border-color 0.6s ease, opacity 0.6s ease;
+    }
+    #btn.pulse::after { inset: -32px; border-color: rgba(255,255,255,0.12); }
+
+    #start-hint { font-size: 14px; letter-spacing: 0.15em; color: rgba(255,255,255,0.35); text-transform: lowercase; font-weight: 400; }
+
+    /* ── gesture guide screen ── */
+    #guide-screen {
+      justify-content: flex-start;
+      padding: 52px 28px 40px;
+      gap: 0;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+    }
+
+    .guide-title {
+      font-size: 13px; letter-spacing: 0.35em; text-transform: uppercase;
+      color: rgba(255,255,255,0.5); margin-bottom: 40px; flex-shrink: 0;
+      font-weight: 600;
+    }
+
+    .gesture-cards {
+      display: flex; flex-direction: column;
+      gap: 2px; width: 100%; max-width: 420px;
+    }
+
+    .gesture-card {
+      display: flex; align-items: center; gap: 24px;
+      padding: 28px 24px;
+      border: 1px solid rgba(255,255,255,0.07);
+      background: rgba(255,255,255,0.02);
+    }
+
+    .gesture-icon {
+      flex-shrink: 0;
+      width: 72px; height: 72px;
+      display: flex; align-items: center; justify-content: center;
+    }
+
+    /* SVG hand illustrations */
+    .gesture-icon svg { width: 64px; height: 64px; }
+
+    .gesture-info { flex: 1; }
+    .gesture-name {
+      font-size: 14px; letter-spacing: 0.15em; text-transform: uppercase;
+      color: #fff; margin-bottom: 8px; font-weight: 600;
+    }
+    .gesture-desc {
+      font-size: 14px; letter-spacing: 0.02em; line-height: 1.65;
+      color: rgba(255,255,255,0.6); font-weight: 400;
+    }
+
+    #exit-btn {
+      margin-top: 32px;
+      flex-shrink: 0;
+      width: 100%; max-width: 420px;
+      padding: 20px;
+      background: none;
+      border: 1px solid rgba(255,255,255,0.15);
+      color: rgba(255,255,255,0.5);
+      font-family: inherit;
+      font-size: 14px;
+      font-weight: 500;
+      letter-spacing: 0.25em;
+      text-transform: uppercase;
+      cursor: pointer;
+      transition: border-color 0.2s, color 0.2s, background 0.2s;
+    }
+    #exit-btn:active {
+      border-color: rgba(255,255,255,0.6);
+      color: #fff;
+      background: rgba(255,255,255,0.05);
+    }
+  </style>
+</head>
+<body>
+
+<!-- Install prompt -->
+<div id="install-prompt" class="screen" style="display:none">
+  <h1>add to home screen</h1>
+  <div class="install-steps">
+    <div class="install-step">
+      <span class="step-num">01</span>
+      <span class="step-text">tap the <strong>⋮</strong> menu in the top-right corner of Chrome</span>
+    </div>
+    <div class="install-step">
+      <span class="step-num">02</span>
+      <span class="step-text">tap <strong>"add to home screen"</strong></span>
+    </div>
+    <div class="install-step">
+      <span class="step-num">03</span>
+      <span class="step-text">tap <strong>add</strong> — then open the app from your home screen</span>
+    </div>
+  </div>
+  <button id="install-skip">skip for now</button>
+</div>
+
+<!-- Start screen -->
+<div id="start-screen" class="screen">
+  <div id="status">connecting...</div>
+  <button id="btn">Enter</button>
+  <div id="start-hint">tap to begin the experience</div>
+</div>
+
+<!-- Gesture guide screen -->
+<div id="guide-screen" class="screen hidden">
+  <div class="guide-title">hand controls</div>
+
+  <div class="gesture-cards">
+
+    <!-- Open palm / move -->
+    <div class="gesture-card">
+      <div class="gesture-icon">
+        <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <!-- Palm -->
+          <rect x="18" y="30" width="28" height="22" rx="5" fill="rgba(255,255,255,0.12)" stroke="rgba(255,255,255,0.5)" stroke-width="1.2"/>
+          <!-- Fingers -->
+          <rect x="20" y="12" width="5.5" height="21" rx="2.5" fill="rgba(255,255,255,0.12)" stroke="rgba(255,255,255,0.5)" stroke-width="1.2"/>
+          <rect x="27" y="9"  width="5.5" height="24" rx="2.5" fill="rgba(255,255,255,0.12)" stroke="rgba(255,255,255,0.5)" stroke-width="1.2"/>
+          <rect x="34" y="10" width="5.5" height="23" rx="2.5" fill="rgba(255,255,255,0.12)" stroke="rgba(255,255,255,0.5)" stroke-width="1.2"/>
+          <rect x="41" y="13" width="5.5" height="20" rx="2.5" fill="rgba(255,255,255,0.12)" stroke="rgba(255,255,255,0.5)" stroke-width="1.2"/>
+          <!-- Thumb -->
+          <rect x="10" y="31" width="5.5" height="14" rx="2.5" transform="rotate(-20 10 31)" fill="rgba(255,255,255,0.12)" stroke="rgba(255,255,255,0.5)" stroke-width="1.2"/>
+        </svg>
+      </div>
+      <div class="gesture-info">
+        <div class="gesture-name">open hand</div>
+        <div class="gesture-desc">hold your hand open and flat in front of the camera to rest — no movement applied</div>
+      </div>
+    </div>
+
+    <!-- Pinch + drag -->
+    <div class="gesture-card">
+      <div class="gesture-icon">
+        <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <!-- Palm -->
+          <rect x="20" y="34" width="24" height="20" rx="5" fill="rgba(255,255,255,0.12)" stroke="rgba(255,255,255,0.5)" stroke-width="1.2"/>
+          <!-- Middle / ring / pinky fingers curled -->
+          <path d="M22 34 Q21 26 24 24 Q27 22 27 28" stroke="rgba(255,255,255,0.5)" stroke-width="1.2" fill="rgba(255,255,255,0.06)" stroke-linecap="round"/>
+          <path d="M28 33 Q27 23 31 21 Q35 19 34 27" stroke="rgba(255,255,255,0.5)" stroke-width="1.2" fill="rgba(255,255,255,0.06)" stroke-linecap="round"/>
+          <path d="M35 34 Q34 25 38 24 Q41 23 40 30" stroke="rgba(255,255,255,0.5)" stroke-width="1.2" fill="rgba(255,255,255,0.06)" stroke-linecap="round"/>
+          <!-- Index tip -->
+          <circle cx="29" cy="14" r="4" fill="rgba(255,255,255,0.15)" stroke="rgba(255,255,255,0.6)" stroke-width="1.2"/>
+          <line x1="29" y1="18" x2="29" y2="27" stroke="rgba(255,255,255,0.5)" stroke-width="1.2"/>
+          <!-- Thumb tip touching index -->
+          <circle cx="21" cy="17" r="4" fill="rgba(255,255,255,0.15)" stroke="rgba(255,255,255,0.6)" stroke-width="1.2"/>
+          <line x1="24" y1="15" x2="26" y2="12" stroke="rgba(255,255,255,0.5)" stroke-width="1.2"/>
+          <!-- Pinch indicator dot -->
+          <circle cx="25" cy="15" r="2.5" fill="rgba(255,255,255,0.7)"/>
+          <!-- Arrow -->
+          <path d="M38 18 L44 12 M41 12 L44 12 L44 15" stroke="rgba(255,255,255,0.4)" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </div>
+      <div class="gesture-info">
+        <div class="gesture-name">Left Hand Pinch + Drag</div>
+        <div class="gesture-desc">pinch thumb and index together — move left/right to rotate, up/down to tilt through the galaxy</div>
+      </div>
+    </div>
+
+    <!-- Two-hand zoom -->
+    <div class="gesture-card">
+      <div class="gesture-icon">
+        <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <!-- Left hand pinch (small) -->
+          <circle cx="14" cy="32" r="3.5" fill="rgba(255,255,255,0.15)" stroke="rgba(255,255,255,0.55)" stroke-width="1.2"/>
+          <circle cx="22" cy="30" r="3.5" fill="rgba(255,255,255,0.15)" stroke="rgba(255,255,255,0.55)" stroke-width="1.2"/>
+          <circle cx="18" cy="31" r="2" fill="rgba(255,255,255,0.7)"/>
+          <!-- Right hand pinch (small) -->
+          <circle cx="50" cy="32" r="3.5" fill="rgba(255,255,255,0.15)" stroke="rgba(255,255,255,0.55)" stroke-width="1.2"/>
+          <circle cx="42" cy="30" r="3.5" fill="rgba(255,255,255,0.15)" stroke="rgba(255,255,255,0.55)" stroke-width="1.2"/>
+          <circle cx="46" cy="31" r="2" fill="rgba(255,255,255,0.7)"/>
+          <!-- Arrows spreading out -->
+          <path d="M22 31 L38 31" stroke="rgba(255,255,255,0.2)" stroke-width="1" stroke-dasharray="2 2"/>
+          <path d="M10 31 L6 31 M8 29 L6 31 L8 33" stroke="rgba(255,255,255,0.5)" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M54 31 L58 31 M56 29 L58 31 L56 33" stroke="rgba(255,255,255,0.5)" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
+          <!-- zoom label -->
+          <text x="32" y="50" text-anchor="middle" font-size="7" fill="rgba(255,255,255,0.3)" font-family="Courier New">spread</text>
+        </svg>
+      </div>
+      <div class="gesture-info">
+        <div class="gesture-name">two-hand pinch</div>
+        <div class="gesture-desc">pinch both hands simultaneously — spread apart to zoom in, bring together to zoom out</div>
+      </div>
+    </div>
+
+    <!-- Fist -->
+    <div class="gesture-card">
+      <div class="gesture-icon">
+        <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <!-- Fist shape -->
+          <rect x="16" y="24" width="32" height="26" rx="6" fill="rgba(255,255,255,0.08)" stroke="rgba(255,255,255,0.35)" stroke-width="1.2"/>
+          <!-- Knuckle lines -->
+          <path d="M20 24 Q22 18 26 18 Q30 18 30 24" stroke="rgba(255,255,255,0.35)" stroke-width="1.2" fill="none" stroke-linecap="round"/>
+          <path d="M27 24 Q29 16 33 16 Q37 16 37 24" stroke="rgba(255,255,255,0.35)" stroke-width="1.2" fill="none" stroke-linecap="round"/>
+          <path d="M34 24 Q36 18 39 18 Q43 19 43 24" stroke="rgba(255,255,255,0.35)" stroke-width="1.2" fill="none" stroke-linecap="round"/>
+          <!-- Thumb -->
+          <path d="M16 30 Q10 28 11 23 Q12 19 17 22" stroke="rgba(255,255,255,0.35)" stroke-width="1.2" fill="rgba(255,255,255,0.06)" stroke-linecap="round"/>
+          <!-- X mark -->
+          <path d="M28 36 L36 44 M36 36 L28 44" stroke="rgba(255,255,255,0.25)" stroke-width="1.5" stroke-linecap="round"/>
+        </svg>
+      </div>
+      <div class="gesture-info">
+        <div class="gesture-name">fist</div>
+        <div class="gesture-desc">close your hand into a fist to pause tracking — use it to reposition without moving the camera</div>
+      </div>
+    </div>
+
+  </div>
+
+  <button id="exit-btn">exit</button>
+</div>
+
+<script>
+  // PWA standalone detection
+  const isStandalone = window.navigator.standalone === true ||
+                       window.matchMedia('(display-mode: standalone)').matches
+  if (!isStandalone) {
+    document.getElementById('install-prompt').style.display = 'flex'
+  }
+  document.getElementById('install-skip').addEventListener('click', () => {
+    document.getElementById('install-prompt').style.display = 'none'
+  })
+
+  const statusEl = document.getElementById('status')
+  const btn      = document.getElementById('btn')
+  const exitBtn  = document.getElementById('exit-btn')
+  const startScr = document.getElementById('start-screen')
+  const guideScr = document.getElementById('guide-screen')
+  const BASE     = `http://${location.hostname}:8080`
+  let sent = false
+
+  function setStatus(text, cls) {
+    statusEl.textContent = text
+    statusEl.className   = cls
+  }
+
+  function showGuide() {
+    startScr.classList.add('hidden')
+    guideScr.classList.remove('hidden')
+  }
+
+  // ── Connection status via periodic ping (plain HTTP, Safari-proof) ──
+  async function ping() {
+    try {
+      await fetch(`${BASE}/ping`, { cache: 'no-store' })
+      setStatus('connected', 'connected')
+    } catch {
+      setStatus('disconnected — retrying...', 'disconnected')
+    }
+  }
+  ping()
+  setInterval(ping, 3000)
+
+  // ── Send start via POST ──
+  btn.addEventListener('pointerdown', async () => {
+    if (sent) return
+    sent = true
+
+    btn.classList.add('pressed', 'pulse')
+    setStatus('signal sent', 'sent')
+    setTimeout(() => btn.classList.remove('pressed'), 150)
+    setTimeout(() => btn.classList.remove('pulse'), 600)
+
+    try {
+      await fetch(`${BASE}/start`, { method: 'POST', cache: 'no-store' })
+    } catch {
+      // server unreachable — status will update on next ping
+    }
+
+    setTimeout(showGuide, 900)
+    setTimeout(() => { sent = false }, 4000)
+  })
+
+  // ── Exit button ──
+  exitBtn.addEventListener('pointerdown', async () => {
+    exitBtn.style.borderColor = 'rgba(255,255,255,0.6)'
+    exitBtn.style.color = '#fff'
+
+    try {
+      await fetch(`${BASE}/exit`, { method: 'POST', cache: 'no-store' })
+    } catch {}
+
+    // Transition back to start screen after a beat
+    setTimeout(() => {
+      guideScr.classList.add('hidden')
+      startScr.classList.remove('hidden')
+      exitBtn.style.borderColor = ''
+      exitBtn.style.color = ''
+      sent = false
+    }, 600)
+  })
+</script>
+</body>
+</html>
